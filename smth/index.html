@@ -814,5 +814,19 @@
 
     renderQr(appStoreUrl);
   </script>
+<!-- ICP domain switch -->
+<script>
+(() => {
+  const host = location.hostname.toLowerCase();
+  if (host === 'qteqpid.cn' || host.endsWith('.qteqpid.cn')) {
+    document.querySelectorAll('a[href="https://beian.miit.gov.cn/"]').forEach(link => {
+      if (link.textContent.trim() === '京ICP备2026074113号') {
+        link.textContent = '京ICP备2026074113号-4';
+      }
+    });
+  }
+})();
+</script>
+
 </body>
 </html>
