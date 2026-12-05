@@ -30,7 +30,7 @@ sudo bash /tmp/smth-topic-mappings/install.sh /tmp/smth-topic-mappings.env
 
 记录示例：`{"sequence":7,"board":"test","wapID":"123456","webID":42}`。board 为小写英文版名，WAP ID 支持数字或 32 位十六进制，WEB ID 为正整数。
 
-同步游标仅由 sync 推进，精确查询和上报返回的 sequence 不推进游标，避免遗漏未下载的中间记录。服务端默认持续保存映射，可用下方维护脚本手动清理；客户端最多缓存 10000 条共享记录，已存在的本机已验证缓存仍优先。
+同步游标仅由 sync 推进，精确查询和上报返回的 sequence 不推进游标，避免遗漏未下载的中间记录。服务端默认持续保存映射，可用下方维护脚本手动清理。客户端分开保存本机已验证缓存和共享缓存，本机已验证缓存仍优先，每条有效期 30 天。本机验证结果只写本机缓存并排队上报，上报成功仅移除待上报项，不重复写共享缓存；共享缓存只接收服务器全量/增量同步和单条 lookup 命中结果，双向去重并拒绝冲突，没有 10000 条总量上限。首次/每日全量快照最多返回 10000 条并替换共享缓存，期间的增量和 lookup 结果全部保留至下次成功全量替换。
 
 双端同步时机由客户端控制：首次启动或没有同步游标时请求最近 10000 条快照，成功时间随游标一起持久化。随后每次启动/回前台请求增量；距上次成功快照满 24 小时后，在下一次启动/回前台刷新一次快照，不设后台定时任务，也不在午夜重复刷新。原有 5 分钟同步间隔已移除，同一时刻的同步请求仍合并。
 
@@ -102,6 +102,19 @@ curl -fsS https://smth.qteqpid.cn/api/topic-mappings/health
 关闭共享服务前先将配置设为 null；客户端即使还没收到新配置，也会超时回退。服务端不记录 ID 查询串和上报内容；Nginx 的现有 access log 策略由官网管理。
 
 本地验证：`python3 -m unittest discover -s smth/topic-mappings -v`。
+
+## 查询记录总数
+
+`count_topic_mappings.py` 只读统计 `mappings` 表的实际记录数，不包括签名防重放记录。这是可单独上传运行的脚本，仅依赖 Python 3 标准库，无需安装删除脚本。可在线查询，无需重启服务。
+
+新版部署会同时安装两个脚本。已有服务只需将查询脚本上传到 `/tmp/` 后执行：
+
+```bash
+sudo install -m 644 /tmp/count_topic_mappings.py /opt/smth-topic-mappings/count_topic_mappings.py
+sudo -u smth-mappings python3 /opt/smth-topic-mappings/count_topic_mappings.py
+```
+
+输出示例：`当前共有 12345 条帖子 ID 映射记录。` 默认数据库为 `/var/lib/smth-topic-mappings/mappings.sqlite`，自定义路径使用 `--database /绝对路径/mappings.sqlite`。路径错误不会新建数据库；删除前后分别执行即可核对剩余条数。服务持续接收新上报时，条数也可能随之增加。
 
 ## 手动清理最老记录
 

@@ -33,7 +33,7 @@ backup_dir="/var/backups/smth-topic-mappings/$(date +%Y%m%d-%H%M%S)-$$"
 install -d -m 700 "$backup_dir" /etc/smth-topic-mappings
 mkdir -p /etc/nginx/snippets /opt/smth-topic-mappings
 printf '%s\n' "$site_path" > "$backup_dir/site-path"
-paths=("$site_path" /etc/nginx/snippets/smth-topic-mappings.conf /etc/nginx/conf.d/smth-topic-mappings-limits.conf /etc/systemd/system/smth-topic-mappings.service /opt/smth-topic-mappings/server.py /opt/smth-topic-mappings/report_auth.py /etc/smth-topic-mappings/report.env /opt/smth-topic-mappings/prune_topic_mappings.py)
+paths=("$site_path" /etc/nginx/snippets/smth-topic-mappings.conf /etc/nginx/conf.d/smth-topic-mappings-limits.conf /etc/systemd/system/smth-topic-mappings.service /opt/smth-topic-mappings/server.py /opt/smth-topic-mappings/report_auth.py /etc/smth-topic-mappings/report.env /opt/smth-topic-mappings/prune_topic_mappings.py /opt/smth-topic-mappings/count_topic_mappings.py)
 for index in "${!paths[@]}"; do
     if [[ -f ${paths[$index]} ]]; then cp -p -- "${paths[$index]}" "$backup_dir/$index"; fi
 done
@@ -54,6 +54,7 @@ fi
 install -m 644 "$source_dir/server.py" /opt/smth-topic-mappings/server.py
 install -m 644 "$source_dir/report_auth.py" /opt/smth-topic-mappings/report_auth.py
 install -m 644 "$source_dir/prune_topic_mappings.py" /opt/smth-topic-mappings/prune_topic_mappings.py
+install -m 644 "$source_dir/count_topic_mappings.py" /opt/smth-topic-mappings/count_topic_mappings.py
 install -o root -g root -m 600 "$work_dir/report.env" /etc/smth-topic-mappings/report.env
 install -m 644 "$source_dir/smth-topic-mappings.service" /etc/systemd/system/smth-topic-mappings.service
 install -m 644 "$source_dir/nginx-location.conf" /etc/nginx/snippets/smth-topic-mappings.conf
