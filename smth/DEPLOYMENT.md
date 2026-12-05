@@ -186,3 +186,7 @@ systemctl restart qteqpid-web-healthcheck.timer
 ```
 
 如果 `nginx -t` 失败，不要 reload；继续使用当前运行中的配置并检查错误。
+
+## 帖子 ID 映射接口
+
+`smth.qteqpid.cn/api/topic-mappings/` 使用独立的本机服务和 SQLite，与静态站点分开部署，详见 [topic-mappings/README.md](topic-mappings/README.md)。请勿用 `deploy-site.sh` 发布此接口。

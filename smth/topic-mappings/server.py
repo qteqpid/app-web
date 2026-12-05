@@ -1,0 +1,205 @@
+"""Shared, append-only WEB/WAP mappings. No SMTH credentials or requests."""
+import argparse
+from contextlib import contextmanager
+import json
+import re
+import sqlite3
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
+from report_auth import ReportAuthenticator, AuthenticationError
+
+PREFIX = '/api/topic-mappings'
+MAX_ID = 9_007_199_254_740_991
+
+
+def identity(board, wap_id=None, web_id=None):
+    if not isinstance(board, str) or not re.fullmatch(r'[A-Za-z0-9_]{1,64}', board):
+        raise ValueError('invalid board')
+    if wap_id is not None and (not isinstance(wap_id, str) or not re.fullmatch(r'[1-9][0-9]{0,19}|[0-9a-fA-F]{32}', wap_id)):
+        raise ValueError('invalid wapID')
+    if web_id is not None and (type(web_id) is not int or not 0 < web_id <= MAX_ID):
+        raise ValueError('invalid webID')
+    return board.lower(), wap_id.lower() if wap_id else None, web_id
+
+
+class Conflict(Exception):
+    pass
+
+
+class Store:
+    def __init__(self, path):
+        self.path = path
+        with self.connect() as db:
+            db.execute('PRAGMA journal_mode=WAL')
+            db.execute('''CREATE TABLE IF NOT EXISTS mappings (
+                sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                board TEXT NOT NULL, wapID TEXT NOT NULL, webID INTEGER NOT NULL,
+                createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(board, wapID), UNIQUE(board, webID))''')
+            db.execute('''CREATE TABLE IF NOT EXISTS report_nonces (
+                keyID TEXT NOT NULL, nonce TEXT NOT NULL, expiresAt INTEGER NOT NULL,
+                PRIMARY KEY(keyID, nonce))''')
+            db.execute('CREATE INDEX IF NOT EXISTS report_nonce_expiry ON report_nonces(expiresAt)')
+
+    @contextmanager
+    def connect(self):
+        db = sqlite3.connect(self.path, timeout=5)
+        db.row_factory = sqlite3.Row
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    @staticmethod
+    def row(value):
+        return {k: value[k] for k in ('sequence', 'board', 'wapID', 'webID')}
+
+    def lookup(self, board, wap_id=None, web_id=None):
+        board, wap_id, web_id = identity(board, wap_id, web_id)
+        if (wap_id is None) == (web_id is None):
+            raise ValueError('provide exactly one ID')
+        with self.connect() as db:
+            row = db.execute('SELECT * FROM mappings WHERE board=? AND ' + ('wapID=?' if wap_id else 'webID=?'),
+                             (board, wap_id or web_id)).fetchone()
+            return self.row(row) if row else None
+
+    def claim_nonce(self, ticket):
+        # Persist replay protection across service restarts; claim before any business write.
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            db.execute('DELETE FROM report_nonces WHERE expiresAt < ?', (ticket.now,))
+            try:
+                db.execute('INSERT INTO report_nonces(keyID,nonce,expiresAt) VALUES(?,?,?)',
+                           (ticket.key_id, ticket.nonce, ticket.expires_at))
+            except sqlite3.IntegrityError:
+                raise AuthenticationError() from None
+
+    def report(self, data):
+        # Whitelist fields: clients never send titles, authors, content or cookies.
+        if not isinstance(data, dict) or set(data) != {'board', 'wapID', 'webID'}:
+            raise ValueError('invalid fields')
+        if data['wapID'] is None or data['webID'] is None:
+            raise ValueError('missing ID')
+        board, wap_id, web_id = identity(data['board'], data['wapID'], data['webID'])
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            existing = db.execute('SELECT * FROM mappings WHERE board=? AND (wapID=? OR webID=?)',
+                                  (board, wap_id, web_id)).fetchall()
+            if existing:
+                if len(existing) == 1 and existing[0]['wapID'] == wap_id and existing[0]['webID'] == web_id:
+                    return self.row(existing[0])
+                raise Conflict()
+            cursor = db.execute('INSERT INTO mappings(board,wapID,webID) VALUES(?,?,?)', (board, wap_id, web_id))
+            return self.row(db.execute('SELECT * FROM mappings WHERE sequence=?', (cursor.lastrowid,)).fetchone())
+
+    def sync(self, after=None):
+        if after is not None and (type(after) is not int or not 0 <= after <= MAX_ID):
+            raise ValueError('invalid cursor')
+        with self.connect() as db:
+            # Read the watermark and batch from one snapshot, including concurrent reports.
+            db.execute('BEGIN')
+            maximum = db.execute('SELECT COALESCE(MAX(sequence),0) FROM mappings').fetchone()[0]
+            reset = after is None or after > maximum
+            if reset:
+                rows = db.execute('SELECT * FROM mappings ORDER BY sequence DESC LIMIT 10000').fetchall()[::-1]
+                cursor, more = maximum, False
+            else:
+                rows = db.execute('SELECT * FROM mappings WHERE sequence>? ORDER BY sequence LIMIT 1001', (after,)).fetchall()
+                more = len(rows) > 1000
+                rows = rows[:1000]
+                cursor = rows[-1]['sequence'] if rows else after
+            return {'items': [self.row(row) for row in rows], 'cursor': cursor, 'hasMore': more, 'reset': reset}
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+
+    def log_message(self, fmt, *args):
+        # Do not log query strings or reported IDs.
+        pass
+
+    def respond(self, status, value):
+        body = json.dumps(value, separators=(',', ':')).encode()
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        url = urlsplit(self.path)
+        query = parse_qs(url.query, keep_blank_values=True)
+        if any(len(values) != 1 for values in query.values()):
+            return self.respond(400, {'error': 'duplicate parameter'})
+        try:
+            if url.path == PREFIX + '/health':
+                return self.respond(200, {'ok': True, 'reportSigningConfigured': self.server.authenticator.configured})
+            if url.path == PREFIX + '/sync':
+                if set(query) - {'after'}:
+                    raise ValueError()
+                return self.respond(200, self.server.store.sync(int(query['after'][0]) if 'after' in query else None))
+            if url.path == PREFIX + '/lookup':
+                if set(query) - {'board', 'wapID', 'webID'}:
+                    raise ValueError()
+                row = self.server.store.lookup(query.get('board', [''])[0], query.get('wapID', [None])[0],
+                    int(query['webID'][0]) if 'webID' in query else None)
+                return self.respond(200, {'item': row})
+            self.respond(404, {'error': 'not found'})
+        except (ValueError, TypeError):
+            self.respond(400, {'error': 'invalid request'})
+        except sqlite3.Error:
+            self.respond(503, {'error': 'temporarily unavailable'})
+
+    def do_POST(self):
+        if self.path != PREFIX + '/report':
+            self.close_connection = True
+            return self.respond(404, {'error': 'not found'})
+        if not self.server.authenticator.configured:
+            self.close_connection = True
+            return self.respond(503, {'error': 'reporting unavailable'})
+        try:
+            if self.headers.get('Transfer-Encoding') or not self.headers.get('Content-Type', '').startswith('application/json'):
+                raise ValueError()
+            size = int(self.headers.get('Content-Length', '0'))
+            if not 0 < size <= 1024:
+                raise ValueError()
+            body = self.rfile.read(size)
+            if len(body) != size:
+                raise ValueError()
+            ticket = self.server.authenticator.verify(self.headers, 'POST', self.path, body)
+            self.server.store.claim_nonce(ticket)
+            data = json.loads(body)
+            self.respond(200, {'item': self.server.store.report(data)})
+        except AuthenticationError:
+            self.close_connection = True
+            self.respond(401, {'error': 'invalid report signature'})
+        except Conflict:
+            self.respond(409, {'error': 'mapping conflict'})
+        except (ValueError, TypeError, UnicodeError):
+            self.close_connection = True
+            self.respond(400, {'error': 'invalid request'})
+        except sqlite3.Error:
+            self.respond(503, {'error': 'temporarily unavailable'})
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    def get_request(self):
+        connection, address = super().get_request()
+        connection.settimeout(10)
+        return connection, address
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--database', required=True)
+    parser.add_argument('--port', type=int, default=8766)
+    args = parser.parse_args()
+    authenticator = ReportAuthenticator.from_environment()
+    server = Server(('127.0.0.1', args.port), Handler)
+    server.authenticator = authenticator
+    server.store = Store(args.database)
+    server.serve_forever()

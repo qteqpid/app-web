@@ -1,0 +1,26 @@
+[Unit]
+Description=SMTH shared WEB/WAP topic ID mappings
+After=network.target
+
+[Service]
+Type=simple
+User=smth-mappings
+Group=smth-mappings
+WorkingDirectory=/opt/smth-topic-mappings
+EnvironmentFile=/etc/smth-topic-mappings/report.env
+ExecStart=/usr/bin/python3 /opt/smth-topic-mappings/server.py --database /var/lib/smth-topic-mappings/mappings.sqlite --port 8766
+StateDirectory=smth-topic-mappings
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+MemoryMax=128M
+TasksMax=64
+UMask=0077
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target
