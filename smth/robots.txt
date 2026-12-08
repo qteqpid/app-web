@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://smth.qteqpid.xyz/sitemap.xml
+Sitemap: https://smth.qteqpid.cn/sitemap.xml

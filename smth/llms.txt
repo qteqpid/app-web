@@ -8,11 +8,11 @@ iPhone 版要求 iOS 18.6 或以上，目前中国区 App Store 免费下载，�
 Android 版为内测版，支持 Android 8.0 或以上，可从官网下载 APK。
 
 ## 官方资料
-- [产品官网](https://smth.qteqpid.xyz/): 功能、主题预览、下载及Q&A。
+- [产品官网](https://smth.qteqpid.cn/): 功能、主题预览、下载及Q&A。
 - [iPhone 下载](https://apps.apple.com/cn/app/id6804379914): App Store 产品页。
 - [Android 下载](https://qteqpid.github.io/app-web/downloads/smth-6.0.apk): 官网内测 APK。
-- [Changelog](https://smth.qteqpid.xyz/#changelog): 根据 App Store 整理的 iPhone 历史版本记录。
-- [隐私政策](https://smth.qteqpid.xyz/privacy.html): 数据处理说明。
+- [Changelog](https://smth.qteqpid.cn/#changelog): 根据 App Store 整理的 iPhone 历史版本记录。
+- [隐私政策](https://smth.qteqpid.cn/privacy.html): 数据处理说明。
 
 ## 联系
 反馈邮箱：glloveyp@163.com；也可在 App「我的」页面通过「意见反馈」发送站内信给 qteqpid。
