@@ -4,6 +4,8 @@
 执行部署前先完成安装、个人云身份配置和只读验证。官网的日常发布说明见
 [SMTH 官网部署](smth/DEPLOYMENT.md)。以下路径默认使用 `~/Projects`，可以换成自己的目录。
 
+当前作品站为 `https://qteqpid.cn/`，水木官网为 `https://smth.qteqpid.cn/`。CLI 迁移内容属于历史交接，当前部署以 `smth/DEPLOYMENT.md` 和 `deploy/README.md` 为准。
+
 ## 1. 已确认的信息与待补项
 
 核对日期：2026-11-11。
@@ -17,7 +19,7 @@
 | Workbench 旧配置位置 | `~/.workbench/config.json`；它可能包含凭据，不提交到 Git |
 | 部署实例 | `i-2zed0unqjrhigvdmif9m`，写在现有三个部署脚本中 |
 | 官网远端目录 | `/var/www/smth/` |
-| 官网 | `https://smth.qteqpid.xyz/` |
+| 官网 | `https://smth.qteqpid.cn/` |
 | Android 签名配置入口 | `~/.config/smth/android-signing/signing.properties` |
 
 还有两项需要从可信的发行方资料补齐，本文不编造安装包名或登录命令：
@@ -144,7 +146,7 @@ cd "$HOME/Projects/app-web/smth"
 `deploy-apk.sh` 只发布 APK，目标为：
 
 ```text
-https://smth.qteqpid.xyz/downloads/smth-2.0.apk
+https://smth.qteqpid.cn/downloads/smth-2.0.apk
 ```
 
 它会核对上传文件的 SHA-256、备份已有同名包、原子替换，并从公网重新下载验证。
@@ -165,10 +167,10 @@ Nginx/systemd 配置，只有维护这些配置时才使用。
 ### 发布后独立校验
 
 ```bash
-curl --fail --location --head https://smth.qteqpid.xyz/
-curl --fail --location --head https://smth.qteqpid.xyz/changelog.html
+curl --fail --location --head https://smth.qteqpid.cn/
+curl --fail --location --head https://smth.qteqpid.cn/changelog.html
 curl --fail --location --output /tmp/smth-2.0-downloaded.apk \
-  https://smth.qteqpid.xyz/downloads/smth-2.0.apk
+  https://smth.qteqpid.cn/downloads/smth-2.0.apk
 shasum -a 256 /tmp/smth-2.0-downloaded.apk
 cat "$HOME/Projects/smth-apk/smth-2.0.apk.sha256"
 ```

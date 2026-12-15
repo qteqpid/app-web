@@ -1,7 +1,7 @@
 # SMTH 官网部署
 
-本目录维护 `smth.qteqpid.xyz` 的静态页面、Android APK，以及共享给
-`qteqpid.xyz`、`apps.qteqpid.xyz` 的 Nginx 和 systemd 配置。
+本目录维护 `smth.qteqpid.cn` 的静态页面、Android APK，并保留旧 `.xyz` 兼容配置。
+当前作品站和域名配置见 [作品站部署](../deploy/README.md)。
 
 新电脑安装、认证、项目获取与迁移清理步骤见
 [Workbench 迁移与部署指南](../WORKBENCH_MIGRATION.md)。
@@ -75,7 +75,7 @@ bash deploy-site.sh /tmp/smth-site.tar.gz /tmp/test-site /tmp/test-backups
 
 ## 旧版 CLI 部署说明
 
-以下为历史 CLI 流程，供迁移和基础设施维护时参考；其中的 `deploy.sh`、
+以下旧域名与命令均为历史记录，不用于当前 `.cn` 发布。以下为历史 CLI 流程，供迁移和基础设施维护时参考；其中的 `deploy.sh`、
 `deploy-apk.sh` 和 `deploy-infra.sh` 当前不在本仓库中。日常部署使用上面的
 网页版 Workbench 和 `deploy-site.sh`。
 
