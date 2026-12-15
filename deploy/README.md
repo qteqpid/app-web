@@ -2,11 +2,34 @@
 
 作品首页为 https://qteqpid.cn/，目录 `/var/www/qteqpid-apps`；www 与 HTTP 入口跳转到 HTTPS 根域名。`qteqpid-cn.conf` 保存 2026-12-15 已在服务器启用的配置，证书由 Certbot webroot 续期，因此保留 HTTP 验证目录。
 
-## 网页更新
+## 首次获取仓库（Workbench 终端）
 
-先提交推送仓库，再在 Workbench 更新服务器仓库。备份线上同名文件到 `/var/backups/`，从更新后的源码将 `index.html`、`sitemap.xml`、`browser-time-tracker/index.html`、`mac-desktop-buddy/index.html`、`goodnight-radio/index.html` 按相对目录复制到 `/var/www/qteqpid-apps/`。不要将整个 Git 仓库复制到网站目录。静态页面更新无需重启 Nginx。
+先在本地提交并推送，服务器再获取。使用部分浅克隆和稀疏检出，不获取 APK 内容或历史版本：
 
-水木页面 `smth/index.html` 使用 [独立部署流程](../smth/DEPLOYMENT.md) 发布。
+```bash
+sudo git clone --depth 1 --filter=blob:none --no-checkout https://github.com/qteqpid/app-web.git /opt/app-web
+cd /opt/app-web
+sudo git sparse-checkout init --cone
+sudo git sparse-checkout set deploy browser-time-tracker goodnight-radio mac-desktop-buddy mini_icons screenshots tools
+sudo git checkout
+```
+
+cone 模式会包含根目录文件；未选择 downloads 和 smth，因此不下载 APK。GitHub 支持 partial clone；若输出“不支持 filtering”，先停止排查，普通 sparse checkout 本身不能减少网络下载。已有 `/opt/app-web` 时先确认内容，不删除或覆盖已有目录。
+
+## 每次网页更新
+
+```bash
+cd /opt/app-web
+sudo git status --short
+sudo git pull --ff-only
+sudo python3 deploy/deploy-pages.py
+```
+
+若 status 有修改，先检查保存，不覆盖；pull 失败则不要执行部署。脚本只发布根目录 HTML、sitemap 和约定的作品资源目录，备份到 `/var/backups/qteqpid-apps/`，逐文件原子替换、校验，首页最后发布。不删除线上已有文件，不发布 downloads、smth、Git 元数据或配置文件，不修改 Nginx。失败时可能已有部分文件更新，会打印备份位置。
+
+回滚：将打印的 `.tar.gz` 解压回 `/var/www/qteqpid-apps/`；对应 `.new-files.txt` 记录本次新增文件，按需删除这些新增文件。静态页面更新无需重启 Nginx。
+
+水木页面使用 [独立部署流程](../smth/DEPLOYMENT.md) 发布。健康检查与 Nginx 也是单独操作，不随网页自动部署。
 
 ## 基础设施更新
 
