@@ -19,13 +19,10 @@ cone 模式会包含根目录文件；未选择 downloads 和 smth，因此不�
 ## 每次网页更新
 
 ```bash
-cd /opt/app-web
-sudo git status --short
-sudo git pull --ff-only
-sudo python3 deploy/deploy-pages.py
+sudo bash /opt/app-web/deploy/update.sh
 ```
 
-若 status 有修改，先检查保存，不覆盖；pull 失败则不要执行部署。脚本只发布根目录 HTML、sitemap 和约定的作品资源目录，备份到 `/var/backups/qteqpid-apps/`，逐文件原子替换、校验，首页最后发布。不删除线上已有文件，不发布 downloads、smth、Git 元数据或配置文件，不修改 Nginx。失败时可能已有部分文件更新，会打印备份位置。
+更新脚本会检查 main 分支和本地修改，并拒绝并发更新；存在本地改动或拉取失败时停止，不部署。脚本只发布根目录 HTML、sitemap 和约定的作品资源目录，备份到 `/var/backups/qteqpid-apps/`，逐文件原子替换、校验，首页最后发布。不删除线上已有文件，不发布 downloads、smth、Git 元数据或配置文件，不修改 Nginx。失败时可能已有部分文件更新，会打印备份位置。
 
 回滚：将打印的 `.tar.gz` 解压回 `/var/www/qteqpid-apps/`；对应 `.new-files.txt` 记录本次新增文件，按需删除这些新增文件。静态页面更新无需重启 Nginx。
 
@@ -58,3 +55,16 @@ curl --fail https://qteqpid.cn/sitemap.xml
 - `smth-cn.conf` 引用 `/etc/nginx/snippets/smth-topic-mappings.conf`，其源模板为 `../smth/topic-mappings/nginx-location.conf`，并依赖限流 zone 配置。线上 snippet 和 limits 文件尚未逐项比对，不宣称已同步；部署该站点前应保留这些现有依赖。
 
 这些文件是各站点独立配置，不能将其中一份当成全站配置覆盖其他文件。本次仅同步到本地仓库，没有修改服务器。
+
+## 下载包的发布渠道
+
+`downloads/` 的安装包及下载页面通过 https://qteqpid.github.io/app-web/downloads/ 使用。它们保留在仓库并由 GitHub Pages 发布，不复制到本服务器。服务器保持 sparse checkout 排除 downloads，不需要每次下载 APK。更新脚本不提交、不推送，也不修改 Nginx。
+
+首次获取新增的 update.sh 时，先在本地提交推送，然后在服务器执行：
+
+```bash
+cd /opt/app-web
+sudo git pull --ff-only && sudo bash deploy/update.sh
+```
+
+之后每次只需执行上方的一条更新命令。网页部署备份路径由脚本打印；线上域名和重定向可按验证章节检查。
