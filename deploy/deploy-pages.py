@@ -37,6 +37,11 @@ for name in ('browser-time-tracker', 'goodnight-radio', 'mac-desktop-buddy',
     files.extend(p for p in directory.rglob('*') if p.is_file())
 files = sorted(set(p for p in files if not any(part.startswith('.') for part in p.relative_to(repo).parts)),
                key=lambda p: (p == repo / 'index.html', str(p)))
+# Publish this public verification file explicitly; other hidden paths stay excluded.
+identity = repo / '.well-known/microsoft-identity-association.json'
+if not identity.is_file():
+    raise SystemExit('Missing Microsoft identity verification file; add .well-known to sparse checkout')
+files.append(identity)
 if not (repo / 'index.html').is_file() or not (repo / 'sitemap.xml').is_file():
     raise SystemExit('Missing homepage or sitemap')
 for source in files:

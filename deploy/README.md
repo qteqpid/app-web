@@ -10,7 +10,7 @@
 sudo git clone --depth 1 --filter=blob:none --no-checkout https://github.com/qteqpid/app-web.git /opt/app-web
 cd /opt/app-web
 sudo git sparse-checkout init --cone
-sudo git sparse-checkout set deploy browser-time-tracker goodnight-radio mac-desktop-buddy mini_icons screenshots tools
+sudo git sparse-checkout set .well-known deploy browser-time-tracker goodnight-radio mac-desktop-buddy mini_icons screenshots tools
 sudo git checkout
 ```
 
@@ -68,3 +68,9 @@ sudo git pull --ff-only && sudo bash deploy/update.sh
 ```
 
 之后每次只需执行上方的一条更新命令。网页部署备份路径由脚本打印；线上域名和重定向可按验证章节检查。
+
+## 微软发布者域验证
+
+公开文件 `.well-known/microsoft-identity-association.json` 由网页部署脚本单独允许发布；其他隐藏文件仍不发布。现有服务器的稀疏检出需要先执行 `sudo git sparse-checkout add .well-known`，再运行更新脚本。
+
+访问 https://qteqpid.cn/.well-known/microsoft-identity-association.json 应返回 JSON。确认后在微软后台点击“验证并保存域”。该步骤只验证应用的发布者域，不等于完成 Partner Center 发布者验证。
