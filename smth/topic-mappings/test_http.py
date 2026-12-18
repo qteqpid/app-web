@@ -47,7 +47,7 @@ class HTTPTests(unittest.TestCase):
             self.response_headers = response.headers
             return response.status, json.load(response)
 
-    def test_online_cache_misses_expires_and_does_not_renew_on_reads_or_racing_writes(self):
+    def test_online_cache_overwrite_uses_new_value_and_expiry(self):
         now = 1000
         self.server.store.clock = lambda: now
         key = 'board-online:v1:familylife'
@@ -57,10 +57,19 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(self.request(CACHE_PATH, payload, signed=False)[0], 401)
         self.assertEqual(self.request(CACHE_PATH, payload), (200, {'stored': True}))
         now += 550
-        self.assertEqual(self.request(CACHE_PATH, payload), (200, {'stored': False}))
         self.assertEqual(self.request(get_path), (200, {'value': payload['value']}))
         self.assertEqual(self.response_headers['Cache-Control'], 'private, max-age=50')
+
+        updated = dict(payload, value={'current': 120, 'peakLabel': '[最高4000人]'}, ttl=90)
+        self.assertEqual(self.request(CACHE_PATH, updated, signed=False)[0], 401)
+        self.assertEqual(self.request(get_path), (200, {'value': payload['value']}))
+        self.assertEqual(self.request(CACHE_PATH, updated), (200, {'stored': True}))
+        self.assertEqual(self.request(get_path), (200, {'value': updated['value']}))
+        self.assertEqual(self.response_headers['Cache-Control'], 'private, max-age=90')
         now += 50
+        self.assertEqual(self.request(get_path), (200, {'value': updated['value']}))
+        self.assertEqual(self.response_headers['Cache-Control'], 'private, max-age=40')
+        now += 40
         self.assertEqual(self.request(get_path), (404, {'hit': False}))
         self.assertEqual(self.response_headers['Cache-Control'], 'no-store')
         self.assertEqual(self.request(CACHE_PATH, payload), (200, {'stored': True}))
@@ -85,8 +94,15 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(self.request(CACHE_PATH, payload, signed=False)[0], 401)
         self.assertEqual(self.request(CACHE_PATH, payload), (200, {'stored': True}))
         now += 590
-        self.assertEqual(self.request(CACHE_PATH, payload), (200, {'stored': False}))
         self.assertEqual(self.request(path), (200, {'value': payload['value']}))
+        self.assertEqual(self.response_headers['Cache-Control'], 'private, max-age=10')
+
+        updated = dict(payload, value={'topics': [dict(ranked, title='新主榜'), featured]}, ttl=20)
+        self.assertEqual(self.request(CACHE_PATH, updated), (200, {'stored': True}))
+        self.assertEqual(self.request(path), (200, {'value': updated['value']}))
+        self.assertEqual(self.response_headers['Cache-Control'], 'private, max-age=20')
+        now += 10
+        self.assertEqual(self.request(path), (200, {'value': updated['value']}))
         self.assertEqual(self.response_headers['Cache-Control'], 'private, max-age=10')
         now += 10
         self.assertEqual(self.request(path), (404, {'hit': False}))

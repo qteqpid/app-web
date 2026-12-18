@@ -40,11 +40,11 @@ sudo bash /tmp/smth-topic-mappings/install.sh /tmp/smth-topic-mappings.env
 
 `GET /api/cache?key=board-online:v1:familylife` 命中时返回 `{"value":{"current":1,"peakLabel":"[最高3408人]"}}`，响应头 `Cache-Control: private, max-age=N` 提供剩余秒数。未命中或已过期返回 HTTP 404 和 `{"hit":false}`。
 
-`POST /api/cache` 接收 `key`、`value` 和秒数 `ttl`。TTL 最长 600 秒，同一个有效键以第一次写入为准。写请求沿用映射服务签名，签名原文的请求路径使用 `/api/cache`。使用同一部署脚本更新服务和 Nginx 转发，数据库继续沿用现有路径。
+`POST /api/cache` 接收 `key`、`value` 和秒数 `ttl`。TTL 最长 600 秒。成功写入返回 `{"stored":true}`，已有同键数据时覆盖旧值，并从本次写入按传入的 TTL 重新计算过期时间。写请求沿用映射服务签名，签名原文的请求路径使用 `/api/cache`。使用同一部署脚本更新服务和 Nginx 转发，数据库继续沿用现有路径。
 
 ## 共享 WEB 十大
 
-WEB 十大使用 `web-top10:v1`。其 `value` 为 `{"topics":[...]}`，按官网排序保存主榜和分区的卡片。单条包含 `board`、`boardTitle`、数字 `id`、`title`、`replyCount`、`hasAttachment`，可选 `section`、`author`、`preview`、Unix 毫秒 `createdAt`。省略 `section` 表示主榜。读取方式和过期规则与在线人数一致。
+WEB 十大使用 `web-top10:v1`。其 `value` 为 `{"topics":[...]}`，按官网排序保存主榜和分区的卡片。单条包含 `board`、`boardTitle`、数字 `id`、`title`、`replyCount`、`hasAttachment`，可选 `section`、`author`、`preview`、Unix 毫秒 `createdAt`。省略 `section` 表示主榜。读取、覆盖写入和过期规则与在线人数一致。
 
 十大写请求上限为 128 KiB，在线人数为 1 KiB。共享榜单包含官网返回的各个版面，公开 GET 可读取卡片字段。客户端在 WEB 已登录时优先使用此缓存。WEB 来源失败时，客户端继续用 WAP 兜底。
 

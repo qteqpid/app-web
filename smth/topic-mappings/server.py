@@ -127,8 +127,10 @@ class Store:
             db.execute('BEGIN IMMEDIATE')
             now = int(self.clock())
             db.execute('DELETE FROM cache_entries WHERE expires_at <= ?', (now,))
-            cursor = db.execute('INSERT OR IGNORE INTO cache_entries(key,value,expires_at) VALUES(?,?,?)',
-                                (key, json.dumps(value, ensure_ascii=False, separators=(',', ':')), now + ttl))
+            cursor = db.execute('''
+                INSERT INTO cache_entries(key,value,expires_at) VALUES(?,?,?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value, expires_at=excluded.expires_at
+            ''', (key, json.dumps(value, ensure_ascii=False, separators=(',', ':')), now + ttl))
             return cursor.rowcount == 1
 
     @contextmanager
