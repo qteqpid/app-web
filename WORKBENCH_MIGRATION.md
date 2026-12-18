@@ -14,7 +14,7 @@
 | --- | --- |
 | 官网项目 | `https://github.com/qteqpid/app-web.git`，部署脚本位于 `smth/` |
 | Android 源码 | `https://github.com/qteqpid/smth_android.git` |
-| APK 下载仓库 | `https://gitee.com/qsmth/smth.git` |
+| GitHub Pages APK | `app-web/downloads/` |
 | Workbench 旧安装位置 | `~/.local/bin/workbench`；此前文件为 macOS ARM64 可执行程序 |
 | Workbench 旧配置位置 | `~/.workbench/config.json`；它可能包含凭据，不提交到 Git |
 | 部署实例 | `i-2zed0unqjrhigvdmif9m`，写在现有三个部署脚本中 |
@@ -113,7 +113,6 @@ workbench exec --instance-id i-2zed0unqjrhigvdmif9m --timeout 60 \
 mkdir -p "$HOME/Projects"
 cd "$HOME/Projects"
 git clone https://github.com/qteqpid/app-web.git
-git clone https://gitee.com/qsmth/smth.git smth-apk
 cd "$HOME/Projects/app-web/smth"
 ./deploy.sh --check
 ```
@@ -121,10 +120,10 @@ cd "$HOME/Projects/app-web/smth"
 已克隆过的项目先检查 `git status`，确认自己的改动已保存，再更新对应分支。
 `deploy.sh --check` 只校验本地静态文件，不调用 Workbench、不修改服务器。
 
-如果需要上传 Android 2.0，先在 APK 仓库核对校验文件：
+如果需要上传 Android 2.0，先在 GitHub Pages 下载目录核对校验文件：
 
 ```bash
-cd "$HOME/Projects/smth-apk"
+cd "$HOME/Projects/app-web/downloads"
 shasum -a 256 -c smth-2.0.apk.sha256
 ```
 
@@ -133,12 +132,12 @@ Linux 若无 `shasum`，可用 `sha256sum -c smth-2.0.apk.sha256`。核对失败
 
 ## 6. 官网与 APK 发布
 
-新版本先上传 APK，再发布包含新下载链接的页面，避免首页先指向不存在的文件。
-以 Android 2.0 为例，在个人电脑执行：
+当前 Android 发布由 Android 仓库的发版脚本更新 GitHub Pages，蓝奏云由用户上传。
+以下命令用于维护官网服务器上的历史 APK。以 Android 2.0 为例，在个人电脑执行：
 
 ```bash
 cd "$HOME/Projects/app-web/smth"
-./deploy-apk.sh "$HOME/Projects/smth-apk/smth-2.0.apk" 2.0
+./deploy-apk.sh "$HOME/Projects/app-web/downloads/smth-2.0.apk" 2.0
 ./deploy.sh --check
 ./deploy.sh
 ```
@@ -172,7 +171,7 @@ curl --fail --location --head https://smth.qteqpid.cn/changelog.html
 curl --fail --location --output /tmp/smth-2.0-downloaded.apk \
   https://smth.qteqpid.cn/downloads/smth-2.0.apk
 shasum -a 256 /tmp/smth-2.0-downloaded.apk
-cat "$HOME/Projects/smth-apk/smth-2.0.apk.sha256"
+cat "$HOME/Projects/app-web/downloads/smth-2.0.apk.sha256"
 ```
 
 最后两条输出的 SHA-256 应一致；HTTP 200 本身不能证明 APK 正确。
