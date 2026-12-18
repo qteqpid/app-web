@@ -4,11 +4,37 @@ from contextlib import contextmanager
 import json
 import re
 import sqlite3
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 from report_auth import ReportAuthenticator, AuthenticationError
 
 PREFIX = '/api/topic-mappings'
+CACHE_PATH = '/api/cache'
+CACHE_TTL = 600
+
+
+def cache_key(key):
+    if not isinstance(key, str) or not re.fullmatch(r'board-online:v1:[a-z0-9_.-]{1,64}', key):
+        raise ValueError('invalid cache key')
+    return key
+
+
+def cache_payload(data):
+    if not isinstance(data, dict) or set(data) != {'key', 'value', 'ttl'}:
+        raise ValueError('invalid fields')
+    key = cache_key(data['key'])
+    ttl, value = data['ttl'], data['value']
+    if type(ttl) is not int or not 1 <= ttl <= CACHE_TTL:
+        raise ValueError('invalid ttl')
+    if not isinstance(value, dict) or 'current' not in value or set(value) - {'current', 'peakLabel'}:
+        raise ValueError('invalid online stats')
+    current, peak = value['current'], value.get('peakLabel')
+    if type(current) is not int or not 0 <= current <= 2_147_483_647:
+        raise ValueError('invalid count')
+    if peak is not None and (not isinstance(peak, str) or not 1 <= len(peak) <= 96 or not peak.isprintable()):
+        raise ValueError('invalid peak label')
+    return key, value, ttl
 MAX_ID = 9_007_199_254_740_991
 
 
@@ -27,8 +53,9 @@ class Conflict(Exception):
 
 
 class Store:
-    def __init__(self, path):
+    def __init__(self, path, clock=time.time):
         self.path = path
+        self.clock = clock
         with self.connect() as db:
             db.execute('PRAGMA journal_mode=WAL')
             db.execute('''CREATE TABLE IF NOT EXISTS mappings (
@@ -40,6 +67,28 @@ class Store:
                 keyID TEXT NOT NULL, nonce TEXT NOT NULL, expiresAt INTEGER NOT NULL,
                 PRIMARY KEY(keyID, nonce))''')
             db.execute('CREATE INDEX IF NOT EXISTS report_nonce_expiry ON report_nonces(expiresAt)')
+
+            db.execute('''CREATE TABLE IF NOT EXISTS cache_entries (
+                key TEXT PRIMARY KEY, value TEXT NOT NULL, expires_at INTEGER NOT NULL)''')
+            db.execute('CREATE INDEX IF NOT EXISTS cache_expiry ON cache_entries(expires_at)')
+
+    def cache_get(self, key):
+        with self.connect() as db:
+            row = db.execute('SELECT value, expires_at FROM cache_entries WHERE key=?', (key,)).fetchone()
+        remaining = row['expires_at'] - int(self.clock()) if row else 0
+        if remaining <= 0:
+            return None, 0
+        return json.loads(row['value']), remaining
+
+    def cache_put(self, data):
+        key, value, ttl = cache_payload(data)
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            now = int(self.clock())
+            db.execute('DELETE FROM cache_entries WHERE expires_at <= ?', (now,))
+            cursor = db.execute('INSERT OR IGNORE INTO cache_entries(key,value,expires_at) VALUES(?,?,?)',
+                                (key, json.dumps(value), now + ttl))
+            return cursor.rowcount == 1
 
     @contextmanager
     def connect(self):
@@ -119,12 +168,12 @@ class Handler(BaseHTTPRequestHandler):
         # Do not log query strings or reported IDs.
         pass
 
-    def respond(self, status, value):
+    def respond(self, status, value, cache_control='no-store'):
         body = json.dumps(value, separators=(',', ':')).encode()
         self.send_response(status)
         self.send_header('Content-Type', 'application/json; charset=utf-8')
         self.send_header('Content-Length', str(len(body)))
-        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Cache-Control', cache_control)
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.end_headers()
         self.wfile.write(body)
@@ -135,6 +184,13 @@ class Handler(BaseHTTPRequestHandler):
         if any(len(values) != 1 for values in query.values()):
             return self.respond(400, {'error': 'duplicate parameter'})
         try:
+            if url.path == CACHE_PATH:
+                if set(query) != {'key'}:
+                    raise ValueError()
+                value, remaining = self.server.store.cache_get(cache_key(query['key'][0]))
+                if value is None:
+                    return self.respond(404, {'hit': False})
+                return self.respond(200, {'value': value}, f'private, max-age={remaining}')
             if url.path == PREFIX + '/health':
                 return self.respond(200, {'ok': True, 'reportSigningConfigured': self.server.authenticator.configured})
             if url.path == PREFIX + '/sync':
@@ -154,7 +210,7 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(503, {'error': 'temporarily unavailable'})
 
     def do_POST(self):
-        if self.path != PREFIX + '/report':
+        if self.path not in {PREFIX + '/report', CACHE_PATH}:
             self.close_connection = True
             return self.respond(404, {'error': 'not found'})
         if not self.server.authenticator.configured:
@@ -169,9 +225,12 @@ class Handler(BaseHTTPRequestHandler):
             body = self.rfile.read(size)
             if len(body) != size:
                 raise ValueError()
-            ticket = self.server.authenticator.verify(self.headers, 'POST', self.path, body)
+            expected_path = CACHE_PATH if self.path == CACHE_PATH else PREFIX + '/report'
+            ticket = self.server.authenticator.verify(self.headers, 'POST', self.path, body, expected_path=expected_path)
             self.server.store.claim_nonce(ticket)
             data = json.loads(body)
+            if self.path == CACHE_PATH:
+                return self.respond(200, {'stored': self.server.store.cache_put(data)})
             self.respond(200, {'item': self.server.store.report(data)})
         except AuthenticationError:
             self.close_connection = True

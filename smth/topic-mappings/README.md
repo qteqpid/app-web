@@ -36,6 +36,12 @@ sudo bash /tmp/smth-topic-mappings/install.sh /tmp/smth-topic-mappings.env
 
 增量每页最多 1000 条，`hasMore=true` 时继续，单次前台同步最多请求 10 页，剩余内容下次续传。空快照会保存游标 0，下次正常请求 `after=0`；没有新增记录时增量返回空列表。失败保留缓存和游标，至少退避 30 秒后允许下一次前台重试，失败不计入当天成功快照。数据库恢复导致游标超出服务器最大值时，服务端仍返回恢复快照；接口地址变化或缓存损坏也允许重新初始化，这些是每日快照频率的恢复例外。
 
+## 共享在线人数
+
+`GET /api/cache?key=board-online:v1:familylife` 命中时返回 `{"value":{"current":1,"peakLabel":"[最高3408人]"}}`，响应头 `Cache-Control: private, max-age=N` 提供剩余秒数。未命中或已过期返回 HTTP 404 和 `{"hit":false}`。
+
+`POST /api/cache` 接收 `key`、`value` 和秒数 `ttl`。当前仅开放 `board-online:v1:<小写版名>`，TTL 最长 600 秒，同一个有效键以第一次写入为准。写请求沿用映射服务签名，签名原文的请求路径使用 `/api/cache`。使用同一部署脚本更新服务和 Nginx 转发，数据库继续沿用现有路径。
+
 ## 上报签名与构建配置
 
 仅上报接口签名，查询和同步保持公开。签名头：

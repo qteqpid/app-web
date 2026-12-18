@@ -9,7 +9,7 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
-from server import Handler, Server, Store, PREFIX
+from server import CACHE_PATH, Handler, Server, Store, PREFIX
 from report_auth import ReportAuthenticator, canonical
 
 
@@ -25,25 +25,51 @@ class HTTPTests(unittest.TestCase):
         thread.start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
-        self.base = f'http://127.0.0.1:{self.server.server_port}{PREFIX}'
+        self.base = f'http://127.0.0.1:{self.server.server_port}'
 
     def request(self, path, body=None, signed=True, extra_headers=None):
+        target = path if path.startswith('/api/') else PREFIX + path
         payload = json.dumps(body).encode() if body is not None else None
         headers = {'Content-Type': 'application/json'}
         if payload is not None and signed:
             timestamp, nonce = str(int(time.time())), uuid.uuid4().hex
-            signature = hmac.new(self.key, canonical('test-v1', 'POST', PREFIX + path, timestamp, nonce, payload), hashlib.sha256).hexdigest()
+            signature = hmac.new(self.key, canonical('test-v1', 'POST', target, timestamp, nonce, payload), hashlib.sha256).hexdigest()
             headers.update({'X-SMTH-Key-ID': 'test-v1', 'X-SMTH-Timestamp': timestamp,
                             'X-SMTH-Nonce': nonce, 'X-SMTH-Signature': signature})
         if extra_headers:
             headers.update(extra_headers)
-        request = urllib.request.Request(self.base + path, data=payload, headers=headers)
+        request = urllib.request.Request(self.base + target, data=payload, headers=headers)
         try:
             response = urllib.request.urlopen(request, timeout=2)
         except urllib.error.HTTPError as error:
             response = error
         with response:
+            self.response_headers = response.headers
             return response.status, json.load(response)
+
+    def test_online_cache_misses_expires_and_does_not_renew_on_reads_or_racing_writes(self):
+        now = 1000
+        self.server.store.clock = lambda: now
+        key = 'board-online:v1:familylife'
+        get_path = CACHE_PATH + '?key=' + key
+        payload = {'key': key, 'value': {'current': 0, 'peakLabel': '[最高3408人]'}, 'ttl': 600}
+        self.assertEqual(self.request(get_path), (404, {'hit': False}))
+        self.assertEqual(self.request(CACHE_PATH, payload, signed=False)[0], 401)
+        self.assertEqual(self.request(CACHE_PATH, payload), (200, {'stored': True}))
+        now += 550
+        self.assertEqual(self.request(CACHE_PATH, payload), (200, {'stored': False}))
+        self.assertEqual(self.request(get_path), (200, {'value': payload['value']}))
+        self.assertEqual(self.response_headers['Cache-Control'], 'private, max-age=50')
+        now += 50
+        self.assertEqual(self.request(get_path), (404, {'hit': False}))
+        self.assertEqual(self.response_headers['Cache-Control'], 'no-store')
+        self.assertEqual(self.request(CACHE_PATH, payload), (200, {'stored': True}))
+
+    def test_online_cache_rejects_unknown_keys_and_nonnumeric_counts(self):
+        self.assertEqual(self.request(CACHE_PATH + '?key=web-top10:v1')[0], 400)
+        payload = {'key': 'board-online:v1:test', 'value': {'current': True}, 'ttl': 600}
+        self.assertEqual(self.request(CACHE_PATH, payload)[0], 400)
+        self.assertEqual(self.request(CACHE_PATH, dict(payload, value={'current': 1}, ttl=601))[0], 400)
 
     def test_real_transport_round_trip_and_conflict(self):
         mapping = {'board': 'Test', 'wapID': '123', 'webID': 42}

@@ -62,8 +62,8 @@ class ReportAuthenticator:
     def configured(self):
         return bool(self.keys)
 
-    def verify(self, headers, method, path, body):
-        if method != 'POST' or path != '/api/topic-mappings/report':
+    def verify(self, headers, method, path, body, expected_path='/api/topic-mappings/report'):
+        if method != 'POST' or path != expected_path:
             raise AuthenticationError()
         values = []
         for name in HEADERS:
