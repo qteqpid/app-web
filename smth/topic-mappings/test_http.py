@@ -66,10 +66,33 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(self.request(CACHE_PATH, payload), (200, {'stored': True}))
 
     def test_online_cache_rejects_unknown_keys_and_nonnumeric_counts(self):
-        self.assertEqual(self.request(CACHE_PATH + '?key=web-top10:v1')[0], 400)
+        self.assertEqual(self.request(CACHE_PATH + '?key=web-top10:v2')[0], 400)
         payload = {'key': 'board-online:v1:test', 'value': {'current': True}, 'ttl': 600}
         self.assertEqual(self.request(CACHE_PATH, payload)[0], 400)
         self.assertEqual(self.request(CACHE_PATH, dict(payload, value={'current': 1}, ttl=601))[0], 400)
+
+    def test_web_top_ten_accepts_full_ranked_and_section_cards_with_shared_expiry(self):
+        now = 1000
+        self.server.store.clock = lambda: now
+        key = 'web-top10:v1'
+        path = CACHE_PATH + '?key=' + key
+        ranked = {'board': 'NewExpress', 'boardTitle': '水木特快', 'id': 42, 'title': '主榜',
+                  'replyCount': 1, 'hasAttachment': False, 'author': 'Alice', 'preview': '多行\n' * 300,
+                  'createdAt': 1700000000000}
+        featured = dict(ranked, board='Stock', boardTitle='股市', section='分区热门', hasAttachment=True)
+        payload = {'key': key, 'value': {'topics': [ranked, featured]}, 'ttl': 600}
+        self.assertEqual(self.request(path), (404, {'hit': False}))
+        self.assertEqual(self.request(CACHE_PATH, payload, signed=False)[0], 401)
+        self.assertEqual(self.request(CACHE_PATH, payload), (200, {'stored': True}))
+        now += 590
+        self.assertEqual(self.request(CACHE_PATH, payload), (200, {'stored': False}))
+        self.assertEqual(self.request(path), (200, {'value': payload['value']}))
+        self.assertEqual(self.response_headers['Cache-Control'], 'private, max-age=10')
+        now += 10
+        self.assertEqual(self.request(path), (404, {'hit': False}))
+        self.assertEqual(self.request(CACHE_PATH, dict(payload, value={'topics': [featured]}))[0], 400)
+        self.assertEqual(self.request(CACHE_PATH, dict(payload, value={'topics': [dict(ranked, cookie='extra')]}))[0], 400)
+        self.assertEqual(self.request(CACHE_PATH, dict(payload, value={'topics': [ranked] * 100}))[0], 400)
 
     def test_real_transport_round_trip_and_conflict(self):
         mapping = {'board': 'Test', 'wapID': '123', 'webID': 42}

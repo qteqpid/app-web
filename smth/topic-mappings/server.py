@@ -12,10 +12,14 @@ from report_auth import ReportAuthenticator, AuthenticationError
 PREFIX = '/api/topic-mappings'
 CACHE_PATH = '/api/cache'
 CACHE_TTL = 600
+WEB_TOP10_KEY = 'web-top10:v1'
+WEB_TOP10_MAX_BYTES = 128 * 1024
+MAX_ID = 9_007_199_254_740_991
 
 
 def cache_key(key):
-    if not isinstance(key, str) or not re.fullmatch(r'board-online:v1:[a-z0-9_.-]{1,64}', key):
+    if not isinstance(key, str) or (key != WEB_TOP10_KEY and
+                                   not re.fullmatch(r'board-online:v1:[a-z0-9_.-]{1,64}', key)):
         raise ValueError('invalid cache key')
     return key
 
@@ -27,6 +31,9 @@ def cache_payload(data):
     ttl, value = data['ttl'], data['value']
     if type(ttl) is not int or not 1 <= ttl <= CACHE_TTL:
         raise ValueError('invalid ttl')
+    if key == WEB_TOP10_KEY:
+        validate_web_top10(value)
+        return key, value, ttl
     if not isinstance(value, dict) or 'current' not in value or set(value) - {'current', 'peakLabel'}:
         raise ValueError('invalid online stats')
     current, peak = value['current'], value.get('peakLabel')
@@ -35,7 +42,41 @@ def cache_payload(data):
     if peak is not None and (not isinstance(peak, str) or not 1 <= len(peak) <= 96 or not peak.isprintable()):
         raise ValueError('invalid peak label')
     return key, value, ttl
-MAX_ID = 9_007_199_254_740_991
+
+
+def validate_web_top10(value):
+    if not isinstance(value, dict) or set(value) != {'topics'}:
+        raise ValueError('invalid WEB top ten')
+    topics = value['topics']
+    if not isinstance(topics, list) or not topics:
+        raise ValueError('invalid topic count')
+    required = {'board', 'boardTitle', 'id', 'title', 'replyCount', 'hasAttachment'}
+    optional_text = {'section': 128, 'author': 64, 'preview': 4096}
+    has_ranked_topic = False
+    for topic in topics:
+        if not isinstance(topic, dict) or required - topic.keys() or topic.keys() - (required | optional_text.keys() | {'createdAt'}):
+            raise ValueError('invalid topic fields')
+        if not isinstance(topic['board'], str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,64}', topic['board']):
+            raise ValueError('invalid topic board')
+        if type(topic['id']) is not int or not 1 <= topic['id'] <= MAX_ID:
+            raise ValueError('invalid topic id')
+        if type(topic['replyCount']) is not int or not 0 <= topic['replyCount'] <= 2_147_483_647:
+            raise ValueError('invalid reply count')
+        if type(topic['hasAttachment']) is not bool:
+            raise ValueError('invalid attachment flag')
+        for field, limit in {'boardTitle': 128, 'title': 512}.items():
+            if not isinstance(topic[field], str) or not topic[field].strip() or len(topic[field]) > limit:
+                raise ValueError('invalid topic text')
+        for field, limit in optional_text.items():
+            item = topic.get(field)
+            if item is not None and (not isinstance(item, str) or not item.strip() or len(item) > limit):
+                raise ValueError('invalid optional topic text')
+        created = topic.get('createdAt')
+        if created is not None and (type(created) is not int or not 0 < created <= 253_402_300_799_999):
+            raise ValueError('invalid timestamp')
+        has_ranked_topic |= topic.get('section') is None
+    if not has_ranked_topic:
+        raise ValueError('missing main ranking')
 
 
 def identity(board, wap_id=None, web_id=None):
@@ -87,7 +128,7 @@ class Store:
             now = int(self.clock())
             db.execute('DELETE FROM cache_entries WHERE expires_at <= ?', (now,))
             cursor = db.execute('INSERT OR IGNORE INTO cache_entries(key,value,expires_at) VALUES(?,?,?)',
-                                (key, json.dumps(value), now + ttl))
+                                (key, json.dumps(value, ensure_ascii=False, separators=(',', ':')), now + ttl))
             return cursor.rowcount == 1
 
     @contextmanager
@@ -169,7 +210,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def respond(self, status, value, cache_control='no-store'):
-        body = json.dumps(value, separators=(',', ':')).encode()
+        body = json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode()
         self.send_response(status)
         self.send_header('Content-Type', 'application/json; charset=utf-8')
         self.send_header('Content-Length', str(len(body)))
@@ -220,15 +261,18 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get('Transfer-Encoding') or not self.headers.get('Content-Type', '').startswith('application/json'):
                 raise ValueError()
             size = int(self.headers.get('Content-Length', '0'))
-            if not 0 < size <= 1024:
+            maximum = WEB_TOP10_MAX_BYTES if self.path == CACHE_PATH else 1024
+            if not 0 < size <= maximum:
                 raise ValueError()
             body = self.rfile.read(size)
             if len(body) != size:
                 raise ValueError()
             expected_path = CACHE_PATH if self.path == CACHE_PATH else PREFIX + '/report'
             ticket = self.server.authenticator.verify(self.headers, 'POST', self.path, body, expected_path=expected_path)
-            self.server.store.claim_nonce(ticket)
             data = json.loads(body)
+            if size > 1024 and (not isinstance(data, dict) or data.get('key') != WEB_TOP10_KEY):
+                raise ValueError('request too large')
+            self.server.store.claim_nonce(ticket)
             if self.path == CACHE_PATH:
                 return self.respond(200, {'stored': self.server.store.cache_put(data)})
             self.respond(200, {'item': self.server.store.report(data)})
@@ -237,7 +281,7 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(401, {'error': 'invalid report signature'})
         except Conflict:
             self.respond(409, {'error': 'mapping conflict'})
-        except (ValueError, TypeError, UnicodeError):
+        except (ValueError, TypeError, UnicodeError, RecursionError):
             self.close_connection = True
             self.respond(400, {'error': 'invalid request'})
         except sqlite3.Error:
